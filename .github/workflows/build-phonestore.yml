@@ -1,0 +1,59 @@
+name: Build PhoneStore IPA
+
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/build-phonestore.yml']
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - name: Check out PhoneStore source
+        uses: actions/checkout@v4
+        with:
+          repository: cxcscmu/prefetchable-store-engine
+          path: src
+
+      - name: Select newest Xcode
+        run: |
+          ls -d /Applications/Xcode*.app
+          sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          xcodebuild -version
+
+      - name: Build unsigned Release app
+        working-directory: src
+        run: |
+          xcodebuild \
+            -project apps/ios/MovedStore.xcodeproj \
+            -scheme MovedStore \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            SYMROOT="$PWD/build" \
+            build
+
+      - name: Ad-hoc sign with entitlements and package IPA
+        working-directory: src
+        run: |
+          APP=$(find build -name 'MovedStore.app' -maxdepth 3 | head -1)
+          echo "App: $APP"
+          test -n "$APP"
+          codesign --force --sign - \
+            --entitlements apps/ios/MovedStore/MovedStore.entitlements \
+            "$APP"
+          codesign -d --entitlements :- "$APP" | grep -q increased-memory-limit
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry PhoneStore-unsigned.ipa Payload
+          ls -lh PhoneStore-unsigned.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PhoneStore-unsigned-ipa
+          path: src/PhoneStore-unsigned.ipa
+          retention-days: 14
